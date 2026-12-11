@@ -474,7 +474,7 @@ function openPicker(r, c) {
   $('#dlgPick').showModal();
 }
 function pickDone(v) { setReset(pickRC[0], pickRC[1], v); $('#dlgPick').close(); }
-$('#quick').onclick = e => { const m = e.target.dataset.m; if (m) pickDone(fmt(new Date(nowMin().getTime() + m * 6e4))); };
+$('#quick').onclick = e => { const m = e.target.dataset.m; if (m) $('#pkDt').value = toLocal(new Date(nowMin().getTime() + m * 6e4)); };
 $('#pkSet').onclick = () => { const v = $('#pkDt').value; if (v) pickDone(fmt(new Date(v))); };
 $('#pkClear').onclick = () => pickDone('');
 $('#pkClose').onclick = () => $('#dlgPick').close();
