@@ -36,7 +36,7 @@ td input[type=text]:focus,td textarea:focus{box-shadow:inset 0 0 0 2px var(--acc
 td.center{text-align:center;padding-top:10px}
 input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:var(--accent);cursor:pointer}
 .badge{display:inline-block;margin:6px 8px;padding:1px 9px;border-radius:99px;font-size:12.5px;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
-.ok{color:var(--ok);background:var(--ok-soft)}.wait{color:var(--wait);background:var(--wait-soft)}.wait.mute{color:var(--sub);background:var(--head)}.err{color:var(--warn)}
+.ok{color:var(--ok);background:var(--ok-soft)}.wait{color:var(--wait);background:var(--wait-soft)}.wait.mute{color:var(--sub);background:var(--head)}.badge.sched{box-shadow:inset 0 0 0 1.5px currentColor}.err{color:var(--warn)}
 .del{visibility:hidden}tr:hover .del{visibility:visible}.del:hover{color:var(--wait)}
 footer{padding:0 20px 16px;color:var(--sub);font-size:12.5px;display:flex;gap:16px;flex-wrap:wrap}
 #notice{color:var(--text)}
@@ -129,6 +129,7 @@ function fix(d) {
   d.rows.forEach(r => { while (r.length < d.columns.length) r.push(dv(d.columns[r.length].type)); });
   d.armed = (d.armed || []).concat(Array(d.rows.length).fill(null)).slice(0, d.rows.length);
   d.alarmOff = (d.alarmOff || []).concat(Array(d.rows.length).fill(false)).slice(0, d.rows.length); // user turned the alarm off
+  d.sched = (d.sched || []).concat(Array(d.rows.length).fill(null)).slice(0, d.rows.length); // pending ntfy schedule per row
   return d;
 }
 function load() {
@@ -139,6 +140,7 @@ let D = load(), saveT;
 function save() {
   clearTimeout(saveT);
   saveT = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(D)); } catch (e) { toast('Failed to save'); } }, 300);
+  syncSoon();
 }
 
 // ---------- Time ----------
@@ -205,9 +207,9 @@ function tick(check = true) {
     else {
       const v = String(D.rows[+td.dataset.r][rc]).trim(), d = parseTime(v);
       if (v && !d) { cls = 'err'; txt = 'Invalid time'; }
-      else if (d && d > now) { cls = alarmOn(+td.dataset.r) ? 'wait' : 'wait mute'; txt = remain(d - now); }
+      else if (d && d > now) { cls = (alarmOn(+td.dataset.r) ? 'wait' : 'wait mute') + (D.sched[+td.dataset.r] ? ' sched' : ''); txt = remain(d - now); }
     }
-    td.innerHTML = `<span class="badge ${cls}">${txt}</span>`;
+    td.innerHTML = `<span class="badge ${cls}"${cls.includes('sched') ? ' title="Scheduled on ntfy"' : ''}>${txt}</span>`;
   });
   $('#clock').textContent = 'Now ' + fmt(new Date()).slice(5).replace('-', '/');
   $('#perm').hidden = !(D.settings.desktop && 'Notification' in window && Notification.permission === 'default');
@@ -237,7 +239,11 @@ function checkRelease() {
     else if (D.armed[r] != null) {
       const passed = !!(d && D.armed[r] === v);
       D.armed[r] = null; changed = true;
-      if (passed) { if (alarmOn(r)) notifyRow(r); setCell(r, rc, ''); }
+      if (passed) {
+        const viaServer = !!D.sched[r]; D.sched[r] = null; // ntfy server delivers it, so don't cancel or resend
+        if (alarmOn(r)) notifyRow(r, viaServer);
+        setCell(r, rc, '');
+      }
     }
   });
   if (changed) save();
@@ -246,13 +252,55 @@ function alarmOn(r) {
   const ac = D.columns.findIndex(c => c.type === 'alarm');
   return ac < 0 ? true : !!D.rows[r][ac];
 }
-function notifyRow(r) {
+function rowMessage(r) {
   const row = D.rows[r], cc = fixedCol('contents');
   const name = String(row[0] ?? '').trim() || 'Row ' + (r + 1);
   const contents = cc >= 0 ? String(row[cc] ?? '').trim() : '';
-  let msg = `${name} is available again`;
-  if (contents) msg += `\ncontents: ${contents}`;
-  send('AI limit lifted', msg);
+  return `${name} is available again` + (contents ? `\ncontents: ${contents}` : '');
+}
+function notifyRow(r, skipNtfy = false) {
+  send('AI limit lifted', rowMessage(r), skipNtfy ? {...D.settings, ntfy: false} : D.settings);
+}
+
+// ---------- ntfy scheduled delivery ----------
+// While a row has a reset time, alarm on and ntfy enabled, the message is booked on the ntfy server.
+// It arrives even if this page or the PC is closed. ntfy.sh accepts up to 3 days ahead.
+const MAX_AHEAD = 3 * 864e5 - 6e4, MIN_AHEAD = 15e3, LOCK = 20e3;
+let syncing = false, syncFailAt = 0, syncT;
+const ntfyBase = s => (s.ntfy_server || 'https://ntfy.sh').replace(/\/$/, '');
+const newSeq = () => 'ai-' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+const note = t => $('#notice').textContent = `[${fmt(new Date()).slice(11)}] ${t}`;
+function syncSoon() { clearTimeout(syncT); syncT = setTimeout(syncNtfy, 3000); }
+function wantSched(r, now) {
+  const s = D.settings, rc = D.columns.findIndex(c => c.type === 'reset');
+  if (!s.ntfy || !s.ntfy_topic || rc < 0 || !alarmOn(r)) return null;
+  const d = parseTime(String(D.rows[r][rc]).trim());
+  if (!d || d - now < MIN_AHEAD || d - now > MAX_AHEAD) return null;
+  return {at: Math.floor(d / 1000), msg: rowMessage(r), topic: s.ntfy_topic, server: ntfyBase(s)};
+}
+async function ntfySchedule(w) {
+  const q = new URLSearchParams({title: 'AI limit lifted', tags: 'white_check_mark', delay: String(w.at)});
+  const res = await fetch(`${w.server}/${encodeURIComponent(w.topic)}/${w.seq}?${q}`, {method: 'POST', body: w.msg});
+  if (!res.ok) throw new Error('schedule HTTP ' + res.status);
+}
+async function ntfyCancel(c) {
+  const res = await fetch(`${c.server}/${encodeURIComponent(c.topic)}/${c.seq}`, {method: 'DELETE'});
+  if (!res.ok && res.status !== 404) throw new Error('cancel HTTP ' + res.status);
+}
+async function syncNtfy() {
+  if (syncing || Date.now() - syncFailAt < 6e4) return;
+  syncing = true; let changed = false;
+  try {
+    for (let r = 0; r < D.rows.length; r++) {
+      const now = Date.now(), cur = D.sched[r];
+      if (cur && cur.at * 1000 <= now + LOCK) continue; // about to fire: leave it alone
+      const want = wantSched(r, now);
+      if (want && cur && cur.at === want.at && cur.msg === want.msg && cur.topic === want.topic && cur.server === want.server) continue;
+      if (cur) { await ntfyCancel(cur); D.sched[r] = null; changed = true; if (!want) note(`ntfy: cancelled ${String(D.rows[r][0]).trim() || 'row ' + (r + 1)}`); }
+      if (want) { want.seq = newSeq(); await ntfySchedule(want); D.sched[r] = want; changed = true; note(`ntfy: scheduled ${String(D.rows[r][0]).trim() || 'row ' + (r + 1)} at ${fmt(new Date(want.at * 1000)).slice(11)}`); }
+    }
+  } catch (e) { syncFailAt = Date.now(); note('ntfy scheduling failed: ' + e.message + ' (retrying in 1 min)'); }
+  finally { syncing = false; if (changed) { save(); tick(false); } }
 }
 async function send(title, msg, s = D.settings) {
   const errs = [];
@@ -306,7 +354,11 @@ tb.addEventListener('click', e => {
   if (!b) return;
   const r = +b.dataset.r, c = +b.dataset.c;
   if (b.dataset.act === 'del') {
-    if (confirm(`Delete row ${r + 1}?`)) { D.rows.splice(r, 1); D.armed.splice(r, 1); D.alarmOff.splice(r, 1); save(); render(); }
+    if (confirm(`Delete row ${r + 1}?`)) {
+      const c = D.sched[r];
+      if (c && c.at * 1000 > Date.now()) ntfyCancel(c).catch(() => {});
+      D.rows.splice(r, 1); D.armed.splice(r, 1); D.alarmOff.splice(r, 1); D.sched.splice(r, 1); save(); render();
+    }
   } else if (b.dataset.act === 'now') setCell(r, c, fmt(nowMin()));
   else openPicker(r, c);
 });
@@ -329,7 +381,7 @@ tb.addEventListener('mousedown', e => {
 });
 
 $('#addRow').onclick = () => {
-  D.rows.push(D.columns.map(c => dv(c.type))); D.armed.push(null); D.alarmOff.push(false); save(); render();
+  D.rows.push(D.columns.map(c => dv(c.type))); D.armed.push(null); D.alarmOff.push(false); D.sched.push(null); save(); render();
   tb.querySelector('tbody tr:last-child input[type=text], tbody tr:last-child textarea')?.focus();
 };
 
@@ -438,7 +490,8 @@ $('#impFile').onchange = async e => {
 
 render();
 tick();
-setInterval(tick, 10000);
+setInterval(() => { tick(); syncNtfy(); }, 10000);
+syncNtfy();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
 </script>
 </body>
