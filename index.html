@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Usage</title>
+<style>
+:root{--bg:#f4f5f7;--surface:#fff;--alt:#fafbfc;--hover:#f1f5fd;--line:#e4e7ec;--head:#eff1f4;--text:#1f2328;--sub:#667085;--faint:#a5acb8;--accent:#2563eb;--ok:#15803d;--ok-soft:#e6f5ea;--wait:#b42318;--wait-soft:#fdecea;--warn:#b45309;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#15171b;--surface:#1d2025;--alt:#212429;--hover:#232c3b;--line:#2e3239;--head:#24282e;--text:#e6e8eb;--sub:#9aa1ab;--faint:#5f6670;--accent:#60a5fa;--ok:#4ade80;--ok-soft:#14321f;--wait:#f87171;--wait-soft:#3b1d1d;--warn:#fbbf24;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 "Segoe UI","Yu Gothic UI","Hiragino Sans",system-ui,sans-serif}
+header{display:flex;align-items:center;gap:8px;padding:14px 20px;position:sticky;top:0;background:var(--bg);z-index:5;flex-wrap:wrap}
+h1{font-size:16px;font-weight:600;margin:0 14px 0 0}
+.btn{border:1px solid var(--line);background:var(--surface);color:var(--text);border-radius:6px;padding:5px 12px;font:inherit;cursor:pointer}
+.btn:hover{border-color:var(--faint)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+#clock{margin-left:auto;color:var(--sub);font-variant-numeric:tabular-nums}
+main{padding:0 20px 12px;overflow-x:auto}
+table{border-collapse:separate;border-spacing:0;table-layout:fixed;background:var(--surface);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+th{background:var(--head);color:var(--sub);font-weight:600;font-size:12.5px;text-align:left;padding:7px 10px;position:relative;user-select:none;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+th:hover{color:var(--text)}
+.grip{position:absolute;right:0;top:0;bottom:0;width:6px;cursor:col-resize}
+.grip:hover,.grip.on{background:var(--accent)}
+td{border-bottom:1px solid var(--line);padding:0;vertical-align:top;overflow:hidden}
+tbody tr:last-child td{border-bottom:0}
+tbody tr:nth-child(even) td{background:var(--alt)}
+tbody tr:hover td{background:var(--hover)}
+td input[type=text],td textarea{width:100%;border:0;background:transparent;color:inherit;font:inherit;padding:7px 10px;outline:0;resize:none;display:block;overflow:hidden}
+td input[type=text]:focus,td textarea:focus{box-shadow:inset 0 0 0 2px var(--accent);background:var(--surface)}
+.cell{display:flex}
+.mini{border:0;background:none;color:var(--faint);cursor:pointer;padding:7px 8px;font:inherit}
+.mini:hover{color:var(--accent)}
+td.center{text-align:center;padding-top:10px}
+input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:var(--accent);cursor:pointer}
+.badge{display:inline-block;margin:6px 8px;padding:1px 9px;border-radius:99px;font-size:12.5px;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
+.ok{color:var(--ok);background:var(--ok-soft)}.wait{color:var(--wait);background:var(--wait-soft)}.err{color:var(--warn)}
+.del{visibility:hidden}tr:hover .del{visibility:visible}.del:hover{color:var(--wait)}
+footer{padding:0 20px 16px;color:var(--sub);font-size:12.5px;display:flex;gap:16px;flex-wrap:wrap}
+#notice{color:var(--text)}
+#menu{position:fixed;display:none;background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.15);padding:4px;z-index:20;min-width:170px}
+#menu button{display:block;width:100%;text-align:left;border:0;background:none;color:var(--text);font:inherit;padding:6px 10px;border-radius:5px;cursor:pointer}
+#menu button:hover{background:var(--hover)}#menu hr{border:0;border-top:1px solid var(--line);margin:4px}#menu .danger{color:var(--wait)}
+dialog{border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--text);padding:20px;width:340px}
+dialog::backdrop{background:rgba(0,0,0,.3)}
+dialog h2{font-size:15px;margin:0 0 14px}
+.field{display:grid;gap:4px;margin-bottom:12px}
+.field label,.cap{color:var(--sub);font-size:12.5px}
+.field input,.field select{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--text)}
+.quick{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:6px 0 16px}
+.quick .btn{padding:5px 0}
+.chk{display:flex;gap:8px;align-items:center;margin-bottom:10px}
+.acts{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
+.acts .left{margin-right:auto}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--text);color:var(--bg);padding:10px 16px;border-radius:8px;font-size:13px;white-space:pre-line;opacity:0;transition:opacity .2s;pointer-events:none;z-index:30}
+#toast.show{opacity:1}
+</style>
+</head>
+<body>
+<header>
+  <h1>AI Usage</h1>
+  <button class="btn primary" id="addRow">+ Add row</button>
+  <button class="btn" id="addCol">+ Add column</button>
+  <button class="btn" id="openSet">Settings</button>
+  <button class="btn" id="perm" hidden>Allow desktop notifications</button>
+  <span id="clock"></span>
+</header>
+<main><table id="tbl"></table></main>
+<footer><span id="notice"></span><span>Click a header for column options · Drag a header’s right edge to resize</span></footer>
+<div id="menu"></div>
+<div id="toast"></div>
+
+<dialog id="dlgPick">
+  <h2>Available at</h2>
+  <div class="cap">From now</div>
+  <div class="quick" id="quick"></div>
+  <div class="field"><label for="pkDt">Date and time</label><input type="datetime-local" id="pkDt"></div>
+  <div class="acts"><button class="btn left" id="pkClear">Clear</button><button class="btn" id="pkClose">Close</button><button class="btn primary" id="pkSet">Set</button></div>
+</dialog>
+
+<dialog id="dlgCol">
+  <h2>Add column</h2>
+  <div class="field"><label for="colName">Column name</label><input id="colName"></div>
+  <div class="field"><label for="colType">Type</label><select id="colType"></select></div>
+  <div class="acts"><button class="btn" id="colCancel">Cancel</button><button class="btn primary" id="colOk">Add</button></div>
+</dialog>
+
+<dialog id="dlgSet">
+  <h2>Settings</h2>
+  <label class="chk"><input type="checkbox" id="sDesk">Show desktop notifications</label>
+  <label class="chk"><input type="checkbox" id="sNtfy">Send to ntfy</label>
+  <div class="field"><label for="sTopic">Topic</label><input id="sTopic"></div>
+  <div class="field"><label for="sServer">Server</label><input id="sServer"></div>
+  <div class="cap">Data</div>
+  <div class="acts" style="justify-content:flex-start;margin-top:6px"><button class="btn" id="exp">Export JSON</button><button class="btn" id="imp">Import JSON</button><input type="file" id="impFile" accept=".json" hidden></div>
+  <div class="acts"><button class="btn left" id="sTest">Send test</button><button class="btn" id="sCancel">Cancel</button><button class="btn primary" id="sOk">Save</button></div>
+</dialog>
+
+<script>
+const KEY = 'ai-usage-table';
+const TYPES = {text:'Text', memo:'Multi-line text', check:'Checkbox', alarm:'Alarm (notify only checked rows)', reset:'Reset time', status:'Status (from reset time)', stamp:'Timestamp (button inserts now)'};
+const DPX = {text:180, memo:320, check:60, alarm:60, reset:180, status:110, stamp:180};
+const DEF = {version:3,
+  columns:[{name:'AI',type:'text',px:160},{name:'Status',type:'status',px:110},{name:'Available at',type:'reset',px:180},{name:'Notes',type:'memo',px:320},{name:'alarm',type:'alarm',px:60},{name:'Timestamp',type:'stamp',px:180}],
+  rows:[['','','','',false,'']], settings:{desktop:true,ntfy:false,ntfy_server:'https://ntfy.sh',ntfy_topic:''}, armed:[null]};
+const $ = s => document.querySelector(s);
+const tb = $('#tbl'), menu = $('#menu');
+const pad = n => String(n).padStart(2, '0');
+const fmt = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const nowMin = () => { const d = new Date(); d.setSeconds(0, 0); return d; };
+const dv = t => (t === 'check' || t === 'alarm') ? false : '';
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const tableWidth = () => D.columns.reduce((a, c) => a + c.px, 36) + 'px';
+
+// ---------- Storage ----------
+function fix(d) {
+  d.settings = Object.assign({}, DEF.settings, d.settings || {});
+  const JA = {'AI名':'AI', '状態':'Status', '解除される時間':'Available at', 'やっていたこと':'Notes', '時刻':'Timestamp'};
+  d.columns.forEach(c => { if (JA[c.name]) c.name = JA[c.name]; }); // rename old Japanese default columns
+  d.columns.forEach(c => { c.px = c.px || DPX[c.type] || 180; if (c.type === 'status') c.px = Math.max(c.px, 104); });
+  d.rows.forEach(r => { while (r.length < d.columns.length) r.push(dv(d.columns[r.length].type)); });
+  d.armed = (d.armed || []).concat(Array(d.rows.length).fill(null)).slice(0, d.rows.length);
+  return d;
+}
+function load() {
+  try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && d.columns && d.rows) return fix(d); } catch (e) {}
+  return fix(structuredClone(DEF));
+}
+let D = load(), saveT;
+function save() {
+  clearTimeout(saveT);
+  saveT = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(D)); } catch (e) { toast('Failed to save'); } }, 300);
+}
+
+// ---------- Time ----------
+function mk(y, mo, d, h, mi) {
+  if (h > 23 || mi > 59) return null;
+  const x = new Date(y, mo, d, h, mi);
+  return x.getDate() === d ? x : null;
+}
+function parseTime(s) {
+  s = String(s ?? '').trim().replace(/　/g, ' ');
+  if (!s) return null;
+  const now = new Date(); let m;
+  if ((m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})\s+(\d{1,2}):(\d{2})$/))) return mk(+m[1], m[2]-1, +m[3], +m[4], +m[5]);
+  if ((m = s.match(/^(\d{1,2})[-/](\d{1,2})\s+(\d{1,2}):(\d{2})$/))) {
+    const d = mk(now.getFullYear(), m[1]-1, +m[2], +m[3], +m[4]);
+    if (d && d < now - 180*864e5) d.setFullYear(d.getFullYear() + 1);
+    return d;
+  }
+  if ((m = s.match(/^(\d{1,2}):?(\d{2})$/))) {
+    const d = mk(now.getFullYear(), now.getMonth(), now.getDate(), +m[1], +m[2]);
+    if (d && d <= now) d.setDate(d.getDate() + 1); // a past time means tomorrow
+    return d;
+  }
+  return null;
+}
+function remain(ms) {
+  const mins = Math.ceil(ms / 6e4), d = Math.floor(mins / 1440), h = Math.floor(mins % 1440 / 60), m = mins % 60;
+  return d ? `in ${d}d ${h}h` : `in ${h}:${pad(m)}`;
+}
+
+// ---------- Rendering ----------
+function cell(c, v, r, i) {
+  const a = `data-r="${r}" data-c="${i}"`;
+  switch (c.type) {
+    case 'status': return `<td ${a} class="st"></td>`;
+    case 'memo': return `<td><textarea rows="1" ${a}>${esc(v)}</textarea></td>`;
+    case 'check': case 'alarm': return `<td class="center"><input type="checkbox" ${a}${v ? ' checked' : ''}></td>`;
+    case 'reset': return `<td><div class="cell"><input type="text" ${a} data-reset value="${esc(v)}"><button class="mini" data-act="pick" ${a} title="Pick a time">▾</button></div></td>`;
+    case 'stamp': return `<td><div class="cell"><input type="text" ${a} value="${esc(v)}"><button class="mini" data-act="now" ${a} title="Insert current time">Now</button></div></td>`;
+    default: return `<td><input type="text" ${a} value="${esc(v)}"></td>`;
+  }
+}
+function fit(t) { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }
+function render() {
+  const cols = D.columns;
+  let h = '<colgroup>' + cols.map(c => `<col style="width:${c.px}px">`).join('') + '<col style="width:36px"></colgroup><thead><tr>'
+    + cols.map((c, i) => `<th data-c="${i}" title="${esc(c.name)}">${esc(c.name)}<span class="grip" data-c="${i}"></span></th>`).join('')
+    + '<th></th></tr></thead><tbody>';
+  D.rows.forEach((row, r) => {
+    h += '<tr>' + cols.map((c, i) => cell(c, row[i], r, i)).join('')
+      + `<td><button class="mini del" data-act="del" data-r="${r}" title="Delete row">×</button></td></tr>`;
+  });
+  tb.innerHTML = h + '</tbody>';
+  tb.style.width = tableWidth();
+  tb.querySelectorAll('textarea').forEach(fit);
+  tick(false);
+}
+function tick(check = true) {
+  const rc = D.columns.findIndex(c => c.type === 'reset'), now = Date.now();
+  tb.querySelectorAll('td.st').forEach(td => {
+    let cls = 'ok', txt = 'Available';
+    if (rc < 0) { cls = 'err'; txt = 'No reset column'; }
+    else {
+      const v = String(D.rows[+td.dataset.r][rc]).trim(), d = parseTime(v);
+      if (v && !d) { cls = 'err'; txt = 'Invalid time'; }
+      else if (d && d > now) { cls = 'wait'; txt = remain(d - now); }
+    }
+    td.innerHTML = `<span class="badge ${cls}">${txt}</span>`;
+  });
+  $('#clock').textContent = 'Now ' + fmt(new Date()).slice(5).replace('-', '/');
+  $('#perm').hidden = !(D.settings.desktop && 'Notification' in window && Notification.permission === 'default');
+  if (check) checkRelease();
+}
+function setCell(r, c, v) {
+  D.rows[r][c] = v;
+  const el = tb.querySelector(`input[data-r="${r}"][data-c="${c}"]`);
+  if (el) el.value = v;
+  save(); tick(false);
+}
+
+// ---------- Release notifications (once per reset) ----------
+function checkRelease() {
+  const rc = D.columns.findIndex(c => c.type === 'reset');
+  if (rc < 0) return;
+  const now = Date.now(); let changed = false;
+  D.rows.forEach((row, r) => {
+    const v = String(row[rc]).trim(), d = v ? parseTime(v) : null;
+    if (d && d > now) { if (D.armed[r] !== v) { D.armed[r] = v; changed = true; } }
+    else if (D.armed[r] != null) {
+      const passed = !!(d && D.armed[r] === v);
+      D.armed[r] = null; changed = true;
+      if (passed) { if (alarmOn(r)) notifyRow(r); setCell(r, rc, ''); }
+    }
+  });
+  if (changed) save();
+}
+function alarmOn(r) {
+  const ac = D.columns.findIndex(c => c.type === 'alarm');
+  return ac < 0 ? true : !!D.rows[r][ac];
+}
+function notifyRow(r) {
+  const cols = D.columns, row = D.rows[r];
+  const val = i => i < cols.length ? String(typeof row[i] === 'boolean' ? (row[i] ? '✓' : '-') : row[i]).trim() : '';
+  let msg = `${val(0) || 'Row ' + (r + 1)} is available again`;
+  if (val(3)) msg += `\n${cols[3].name}: ${val(3)}`;
+  send('AI limit lifted', msg);
+}
+async function send(title, msg, s = D.settings) {
+  const errs = [];
+  if (s.desktop) {
+    if ('Notification' in window && Notification.permission === 'granted') new Notification(title, {body: msg});
+    else toast(`${title}\n${msg}`, 8000);
+  }
+  if (s.ntfy && s.ntfy_topic) {
+    try {
+      const url = `${(s.ntfy_server || 'https://ntfy.sh').replace(/\/$/, '')}/${encodeURIComponent(s.ntfy_topic)}?` + new URLSearchParams({title, tags: 'white_check_mark'});
+      const res = await fetch(url, {method: 'POST', body: msg});
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+    } catch (e) { errs.push('ntfy failed: ' + e.message); }
+  }
+  $('#notice').textContent = `[${fmt(new Date()).slice(11)}] ` + (errs.join(' / ') || 'Notified: ' + msg.replace(/\n/g, ' '));
+}
+let toastT;
+function toast(text, ms = 3000) {
+  const t = $('#toast'); t.textContent = text; t.classList.add('show');
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms);
+}
+
+// ---------- Table interactions ----------
+tb.addEventListener('input', e => {
+  const el = e.target, r = +el.dataset.r, c = +el.dataset.c;
+  if (Number.isNaN(r)) return;
+  D.rows[r][c] = el.type === 'checkbox' ? el.checked : el.value;
+  if (el.tagName === 'TEXTAREA') fit(el);
+  save(); tick(false);
+});
+tb.addEventListener('change', e => {
+  const el = e.target;
+  if (!el.hasAttribute('data-reset')) return;
+  const d = parseTime(el.value);
+  if (d) setCell(+el.dataset.r, +el.dataset.c, fmt(d));
+});
+tb.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target.matches('input[type=text]')) e.target.blur();
+});
+tb.addEventListener('dblclick', e => {
+  const el = e.target.closest('[data-reset]');
+  if (el) openPicker(+el.dataset.r, +el.dataset.c);
+});
+let dragging = false;
+tb.addEventListener('click', e => {
+  const th = e.target.closest('th[data-c]');
+  if (th && !e.target.closest('.grip') && !dragging) { colMenu(+th.dataset.c, e.clientX, e.clientY); return; }
+  const b = e.target.closest('[data-act]');
+  if (!b) return;
+  const r = +b.dataset.r, c = +b.dataset.c;
+  if (b.dataset.act === 'del') {
+    if (confirm(`Delete row ${r + 1}?`)) { D.rows.splice(r, 1); D.armed.splice(r, 1); save(); render(); }
+  } else if (b.dataset.act === 'now') setCell(r, c, fmt(nowMin()));
+  else openPicker(r, c);
+});
+tb.addEventListener('contextmenu', e => {
+  const th = e.target.closest('th[data-c]');
+  if (th) { e.preventDefault(); colMenu(+th.dataset.c, e.clientX, e.clientY); }
+});
+tb.addEventListener('mousedown', e => {
+  const g = e.target.closest('.grip');
+  if (!g) return;
+  e.preventDefault();
+  const c = +g.dataset.c, x0 = e.clientX, w0 = D.columns[c].px, col = tb.querySelectorAll('col')[c];
+  g.classList.add('on'); dragging = true;
+  const mv = ev => { D.columns[c].px = Math.max(48, w0 + ev.clientX - x0); col.style.width = D.columns[c].px + 'px'; tb.style.width = tableWidth(); };
+  const up = () => {
+    g.classList.remove('on'); removeEventListener('mousemove', mv); removeEventListener('mouseup', up);
+    tb.querySelectorAll('textarea').forEach(fit); save(); setTimeout(() => dragging = false, 0);
+  };
+  addEventListener('mousemove', mv); addEventListener('mouseup', up);
+});
+
+$('#addRow').onclick = () => {
+  D.rows.push(D.columns.map(c => dv(c.type))); D.armed.push(null); save(); render();
+  tb.querySelector('tbody tr:last-child input[type=text], tbody tr:last-child textarea')?.focus();
+};
+
+// ---------- Column menu ----------
+function colMenu(c, x, y) {
+  const t = D.columns[c].type, items = [['Rename', () => rename(c)]];
+  if (t === 'text') items.push(['Make multi-line', () => setType(c, 'memo')]);
+  if (t === 'memo') items.push(['Make single-line', () => setType(c, 'text')]);
+  items.push(null, ['← Move left', () => move(c, -1)], ['Move right →', () => move(c, 1)], null, ['Delete column', () => delCol(c), 'danger']);
+  menu.innerHTML = '';
+  items.forEach(it => {
+    if (!it) { menu.append(document.createElement('hr')); return; }
+    const b = document.createElement('button');
+    b.textContent = it[0]; if (it[2]) b.className = it[2];
+    b.onclick = () => { hideMenu(); it[1](); };
+    menu.append(b);
+  });
+  menu.style.display = 'block';
+  menu.style.left = Math.min(x, innerWidth - menu.offsetWidth - 8) + 'px';
+  menu.style.top = Math.min(y, innerHeight - menu.offsetHeight - 8) + 'px';
+}
+const hideMenu = () => menu.style.display = 'none';
+addEventListener('mousedown', e => { if (!menu.contains(e.target)) hideMenu(); });
+addEventListener('keydown', e => { if (e.key === 'Escape') hideMenu(); });
+function rename(c) {
+  const n = prompt('New column name', D.columns[c].name);
+  if (n && n.trim()) { D.columns[c].name = n.trim(); save(); render(); }
+}
+function setType(c, t) {
+  D.columns[c].type = t;
+  if (t === 'text') D.rows.forEach(r => r[c] = String(r[c]).split(/\r?\n/).join(' '));
+  save(); render();
+}
+function move(c, step) {
+  const n = c + step, cols = D.columns;
+  if (n < 0 || n >= cols.length) return;
+  [cols[c], cols[n]] = [cols[n], cols[c]];
+  D.rows.forEach(r => [r[c], r[n]] = [r[n], r[c]]);
+  save(); render();
+}
+function delCol(c) {
+  if (!confirm(`Delete column “${D.columns[c].name}”?`)) return;
+  D.columns.splice(c, 1); D.rows.forEach(r => r.splice(c, 1)); save(); render();
+}
+
+// ---------- Add column ----------
+$('#colType').innerHTML = Object.entries(TYPES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
+$('#addCol').onclick = () => { $('#colName').value = ''; $('#colType').value = 'text'; $('#dlgCol').showModal(); };
+$('#colCancel').onclick = () => $('#dlgCol').close();
+$('#colOk').onclick = () => {
+  const name = $('#colName').value.trim(), type = $('#colType').value;
+  if (!name) { $('#colName').focus(); return; }
+  D.columns.push({name, type, px: DPX[type]}); D.rows.forEach(r => r.push(dv(type)));
+  $('#dlgCol').close(); save(); render();
+};
+$('#colName').addEventListener('keydown', e => { if (e.key === 'Enter') $('#colOk').click(); });
+
+// ---------- Reset time picker ----------
+let pickRC;
+const toLocal = d => fmt(d).replace(' ', 'T');
+$('#quick').innerHTML = [[30,'+30 min'],[60,'+1 h'],[120,'+2 h'],[180,'+3 h'],[240,'+4 h'],[480,'+8 h'],[1440,'+24 h'],[10080,'+7 d']]
+  .map(([m, l]) => `<button class="btn" data-m="${m}">${l}</button>`).join('');
+function openPicker(r, c) {
+  pickRC = [r, c];
+  $('#pkDt').value = toLocal(parseTime(D.rows[r][c]) || nowMin());
+  $('#dlgPick').showModal();
+}
+function pickDone(v) { setCell(pickRC[0], pickRC[1], v); $('#dlgPick').close(); }
+$('#quick').onclick = e => { const m = e.target.dataset.m; if (m) pickDone(fmt(new Date(nowMin().getTime() + m * 6e4))); };
+$('#pkSet').onclick = () => { const v = $('#pkDt').value; if (v) pickDone(fmt(new Date(v))); };
+$('#pkClear').onclick = () => pickDone('');
+$('#pkClose').onclick = () => $('#dlgPick').close();
+
+// ---------- Settings ----------
+const readSet = () => ({desktop: $('#sDesk').checked, ntfy: $('#sNtfy').checked, ntfy_topic: $('#sTopic').value.trim(), ntfy_server: $('#sServer').value.trim() || 'https://ntfy.sh'});
+async function askPerm() { if ('Notification' in window && Notification.permission === 'default') await Notification.requestPermission(); tick(false); }
+$('#openSet').onclick = () => {
+  const s = D.settings;
+  $('#sDesk').checked = s.desktop; $('#sNtfy').checked = s.ntfy; $('#sTopic').value = s.ntfy_topic; $('#sServer').value = s.ntfy_server;
+  $('#dlgSet').showModal();
+};
+$('#sCancel').onclick = () => $('#dlgSet').close();
+$('#sOk').onclick = async () => { D.settings = readSet(); save(); $('#dlgSet').close(); if (D.settings.desktop) await askPerm(); };
+$('#sTest').onclick = async () => { const s = readSet(); if (s.desktop) await askPerm(); send('Test notification', 'This is a test from AI Usage.', s); };
+$('#perm').onclick = askPerm;
+$('#exp').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(D, null, 2)], {type: 'application/json'}));
+  a.download = 'ai_table.json'; a.click(); URL.revokeObjectURL(a.href);
+};
+$('#imp').onclick = () => $('#impFile').click();
+$('#impFile').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  try {
+    const d = JSON.parse(await f.text());
+    if (!d.columns || !d.rows) throw new Error('invalid format');
+    if (!confirm('Replace the current table with the imported data?')) return;
+    D = fix(d); save(); render(); $('#dlgSet').close(); toast('Imported');
+  } catch (err) { toast('Import failed: ' + err.message); }
+};
+
+render();
+tick();
+setInterval(tick, 10000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
+</script>
+</body>
+</html>
