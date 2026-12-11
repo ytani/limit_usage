@@ -36,7 +36,7 @@ td input[type=text]:focus,td textarea:focus{box-shadow:inset 0 0 0 2px var(--acc
 td.center{text-align:center;padding-top:10px}
 input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:var(--accent);cursor:pointer}
 .badge{display:inline-block;margin:6px 8px;padding:1px 9px;border-radius:99px;font-size:12.5px;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
-.ok{color:var(--ok);background:var(--ok-soft)}.wait{color:var(--wait);background:var(--wait-soft)}.err{color:var(--warn)}
+.ok{color:var(--ok);background:var(--ok-soft)}.wait{color:var(--wait);background:var(--wait-soft)}.wait.mute{color:var(--sub);background:var(--head)}.err{color:var(--warn)}
 .del{visibility:hidden}tr:hover .del{visibility:visible}.del:hover{color:var(--wait)}
 footer{padding:0 20px 16px;color:var(--sub);font-size:12.5px;display:flex;gap:16px;flex-wrap:wrap}
 #notice{color:var(--text)}
@@ -61,7 +61,7 @@ dialog h2{font-size:15px;margin:0 0 14px}
 <body>
 <header>
   <h1>AI Usage</h1>
-  <button class="btn primary" id="addRow">+ Add row</button>
+  <button class="btn" id="addRow">+ Add row</button>
   <button class="btn" id="addCol">+ Add column</button>
   <button class="btn" id="openSet">Settings</button>
   <button class="btn" id="perm" hidden>Allow desktop notifications</button>
@@ -128,6 +128,7 @@ function fix(d) {
   d.columns.forEach(c => { c.px = c.px || DPX[c.type] || 180; if (c.type === 'status') c.px = Math.max(c.px, 104); });
   d.rows.forEach(r => { while (r.length < d.columns.length) r.push(dv(d.columns[r.length].type)); });
   d.armed = (d.armed || []).concat(Array(d.rows.length).fill(null)).slice(0, d.rows.length);
+  d.alarmOff = (d.alarmOff || []).concat(Array(d.rows.length).fill(false)).slice(0, d.rows.length); // user turned the alarm off
   return d;
 }
 function load() {
@@ -204,7 +205,7 @@ function tick(check = true) {
     else {
       const v = String(D.rows[+td.dataset.r][rc]).trim(), d = parseTime(v);
       if (v && !d) { cls = 'err'; txt = 'Invalid time'; }
-      else if (d && d > now) { cls = 'wait'; txt = remain(d - now); }
+      else if (d && d > now) { cls = alarmOn(+td.dataset.r) ? 'wait' : 'wait mute'; txt = remain(d - now); }
     }
     td.innerHTML = `<span class="badge ${cls}">${txt}</span>`;
   });
@@ -215,8 +216,14 @@ function tick(check = true) {
 function setCell(r, c, v) {
   D.rows[r][c] = v;
   const el = tb.querySelector(`input[data-r="${r}"][data-c="${c}"]`);
-  if (el) el.value = v;
+  if (el) { if (el.type === 'checkbox') el.checked = !!v; else el.value = v; }
   save(); tick(false);
+}
+// Setting a reset time turns the alarm on, unless the user turned it off for this row
+function setReset(r, c, v) {
+  setCell(r, c, v);
+  const ac = fixedCol('alarm');
+  if (v && ac >= 0 && !D.alarmOff[r] && !D.rows[r][ac]) setCell(r, ac, true);
 }
 
 // ---------- Release notifications (once per reset) ----------
@@ -275,13 +282,14 @@ tb.addEventListener('input', e => {
   D.rows[r][c] = el.type === 'checkbox' ? el.checked : el.value;
   if (el.tagName === 'TEXTAREA') fit(el);
   if (c === fixedCol('now')) el.closest('tr').classList.toggle('now', el.checked);
+  if (c === fixedCol('alarm')) D.alarmOff[r] = !el.checked;
   save(); tick(false);
 });
 tb.addEventListener('change', e => {
   const el = e.target;
   if (!el.hasAttribute('data-reset')) return;
   const d = parseTime(el.value);
-  if (d) setCell(+el.dataset.r, +el.dataset.c, fmt(d));
+  if (d) setReset(+el.dataset.r, +el.dataset.c, fmt(d));
 });
 tb.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.matches('input[type=text]')) e.target.blur();
@@ -298,7 +306,7 @@ tb.addEventListener('click', e => {
   if (!b) return;
   const r = +b.dataset.r, c = +b.dataset.c;
   if (b.dataset.act === 'del') {
-    if (confirm(`Delete row ${r + 1}?`)) { D.rows.splice(r, 1); D.armed.splice(r, 1); save(); render(); }
+    if (confirm(`Delete row ${r + 1}?`)) { D.rows.splice(r, 1); D.armed.splice(r, 1); D.alarmOff.splice(r, 1); save(); render(); }
   } else if (b.dataset.act === 'now') setCell(r, c, fmt(nowMin()));
   else openPicker(r, c);
 });
@@ -321,7 +329,7 @@ tb.addEventListener('mousedown', e => {
 });
 
 $('#addRow').onclick = () => {
-  D.rows.push(D.columns.map(c => dv(c.type))); D.armed.push(null); save(); render();
+  D.rows.push(D.columns.map(c => dv(c.type))); D.armed.push(null); D.alarmOff.push(false); save(); render();
   tb.querySelector('tbody tr:last-child input[type=text], tbody tr:last-child textarea')?.focus();
 };
 
@@ -393,7 +401,7 @@ function openPicker(r, c) {
   $('#pkDt').value = toLocal(parseTime(D.rows[r][c]) || nowMin());
   $('#dlgPick').showModal();
 }
-function pickDone(v) { setCell(pickRC[0], pickRC[1], v); $('#dlgPick').close(); }
+function pickDone(v) { setReset(pickRC[0], pickRC[1], v); $('#dlgPick').close(); }
 $('#quick').onclick = e => { const m = e.target.dataset.m; if (m) pickDone(fmt(new Date(nowMin().getTime() + m * 6e4))); };
 $('#pkSet').onclick = () => { const v = $('#pkDt').value; if (v) pickDone(fmt(new Date(v))); };
 $('#pkClear').onclick = () => pickDone('');
