@@ -15,7 +15,7 @@ h1{font-size:16px;font-weight:600;margin:0 14px 0 0}
 .btn{border:1px solid var(--line);background:var(--surface);color:var(--text);border-radius:6px;padding:5px 12px;font:inherit;cursor:pointer}
 .btn:hover{border-color:var(--faint)}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
-#clock{margin-left:auto;color:var(--sub);font-variant-numeric:tabular-nums}
+#clock{color:var(--sub);font-variant-numeric:tabular-nums}
 main{padding:0 20px 12px;overflow-x:auto}
 table{border-collapse:separate;border-spacing:0;table-layout:fixed;background:var(--surface);border:1px solid var(--line);border-radius:8px;overflow:hidden}
 th{background:var(--head);color:var(--sub);font-weight:600;font-size:12.5px;text-align:left;padding:7px 10px;position:relative;user-select:none;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
@@ -65,7 +65,8 @@ dialog h2{font-size:15px;margin:0 0 14px}
   <button class="btn" id="addCol">+ Add column</button>
   <button class="btn" id="openSet">Settings</button>
   <button class="btn" id="perm" hidden>Allow desktop notifications</button>
-  <span id="clock"></span>
+  <span id="ntfyStat" class="cap" style="margin-left:auto"></span>
+  <span id="clock" style="margin-left:12px"></span>
 </header>
 <main><table id="tbl"></table></main>
 <footer><span id="notice"></span><span>Click a header for column options · Drag a header’s right edge to resize</span></footer>
@@ -137,11 +138,21 @@ function load() {
   return fix(structuredClone(DEF));
 }
 let D = load(), saveT;
+function writeNow() {
+  clearTimeout(saveT); saveT = null;
+  try { localStorage.setItem(KEY, JSON.stringify(D)); } catch (e) { toast('Failed to save'); }
+}
 function save() {
   clearTimeout(saveT);
-  saveT = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(D)); } catch (e) { toast('Failed to save'); } }, 300);
+  saveT = setTimeout(writeNow, 300);
   syncSoon();
 }
+// Keep several open tabs in step: take over changes saved by another tab
+addEventListener('storage', e => {
+  if (e.key !== KEY || !e.newValue) return;
+  try { D = fix(JSON.parse(e.newValue)); } catch (err) { return; }
+  if (tb.contains(document.activeElement)) tick(false); else render();
+});
 
 // ---------- Time ----------
 function mk(y, mo, d, h, mi) {
@@ -212,6 +223,9 @@ function tick(check = true) {
     td.innerHTML = `<span class="badge ${cls}"${cls.includes('sched') ? ' title="Scheduled on ntfy"' : ''}>${txt}</span>`;
   });
   $('#clock').textContent = 'Now ' + fmt(new Date()).slice(5).replace('-', '/');
+  const st = D.settings, n = D.sched.filter(Boolean).length;
+  $('#ntfyStat').textContent = !(st.ntfy && st.ntfy_topic) ? 'ntfy: off'
+    : Date.now() - syncFailAt < 6e4 ? 'ntfy: error (retrying)' : `ntfy: ${n} scheduled`;
   $('#perm').hidden = !(D.settings.desktop && 'Notification' in window && Notification.permission === 'default');
   if (check) checkRelease();
 }
@@ -289,6 +303,12 @@ async function ntfyCancel(c) {
 }
 async function syncNtfy() {
   if (syncing || Date.now() - syncFailAt < 6e4) return;
+  if (navigator.locks) return navigator.locks.request('ai-usage-ntfy', {ifAvailable: true}, lock => lock ? syncLocked() : null);
+  return syncLocked();
+}
+async function syncLocked() {
+  if (saveT) writeNow();                 // this tab's pending edits first
+  else { try { D = fix(JSON.parse(localStorage.getItem(KEY))); } catch (e) {} } // latest from other tabs
   syncing = true; let changed = false;
   try {
     for (let r = 0; r < D.rows.length; r++) {
@@ -300,7 +320,7 @@ async function syncNtfy() {
       if (want) { want.seq = newSeq(); await ntfySchedule(want); D.sched[r] = want; changed = true; note(`ntfy: scheduled ${String(D.rows[r][0]).trim() || 'row ' + (r + 1)} at ${fmt(new Date(want.at * 1000)).slice(11)}`); }
     }
   } catch (e) { syncFailAt = Date.now(); note('ntfy scheduling failed: ' + e.message + ' (retrying in 1 min)'); }
-  finally { syncing = false; if (changed) { save(); tick(false); } }
+  finally { syncing = false; if (changed) writeNow(); tick(false); }
 }
 async function send(title, msg, s = D.settings) {
   const errs = [];
