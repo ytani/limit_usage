@@ -375,7 +375,6 @@ function cancelSched(r) {
 }
 // Clear every cell except the leftmost column
 function clearRow(r) {
-  if (!confirm(`Clear row ${r + 1} (all columns except the leftmost)?`)) return;
   D.columns.forEach((c, i) => { if (i > 0) D.rows[r][i] = dv(c.type); });
   cancelSched(r); D.armed[r] = null; D.alarmOff[r] = false;
   save(); render();
