@@ -94,6 +94,8 @@ dialog h2{font-size:15px;margin:0 0 14px}
   <label class="chk"><input type="checkbox" id="sNtfy">Send to ntfy</label>
   <div class="field"><label for="sTopic">Topic</label><input id="sTopic"></div>
   <div class="field"><label for="sServer">Server</label><input id="sServer"></div>
+  <div class="cap">Rows</div>
+  <div class="acts" style="justify-content:flex-start;margin-top:6px;margin-bottom:12px"><select id="sRow" style="font:inherit;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--text);min-width:0;flex:1"></select><button class="btn" id="sDelRow">Delete row</button></div>
   <div class="cap">Data</div>
   <div class="acts" style="justify-content:flex-start;margin-top:6px"><button class="btn" id="exp">Export JSON</button><button class="btn" id="imp">Import JSON</button><input type="file" id="impFile" accept=".json" hidden></div>
   <div class="acts"><button class="btn left" id="sTest">Send test</button><button class="btn" id="sCancel">Cancel</button><button class="btn primary" id="sOk">Save</button></div>
@@ -116,7 +118,7 @@ const fmt = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} 
 const nowMin = () => { const d = new Date(); d.setSeconds(0, 0); return d; };
 const dv = t => (t === 'check' || t === 'alarm') ? false : '';
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const tableWidth = () => D.columns.reduce((a, c) => a + c.px, 36) + 'px';
+const tableWidth = () => D.columns.reduce((a, c) => a + c.px, 60) + 'px';
 
 // ---------- Storage ----------
 function fix(d) {
@@ -197,13 +199,13 @@ function cell(c, v, r, i) {
 function fit(t) { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }
 function render() {
   const cols = D.columns;
-  let h = '<colgroup>' + cols.map(c => `<col style="width:${c.px}px">`).join('') + '<col style="width:36px"></colgroup><thead><tr>'
+  let h = '<colgroup>' + cols.map(c => `<col style="width:${c.px}px">`).join('') + '<col style="width:60px"></colgroup><thead><tr>'
     + cols.map((c, i) => `<th data-c="${i}" title="${esc(c.name)}">${esc(c.name)}<span class="grip" data-c="${i}"></span></th>`).join('')
     + '<th></th></tr></thead><tbody>';
   D.rows.forEach((row, r) => {
     const nc = fixedCol('now');
     h += `<tr${nc >= 0 && row[nc] ? ' class="now"' : ''}>` + cols.map((c, i) => cell(c, row[i], r, i)).join('')
-      + `<td><button class="mini del" data-act="del" data-r="${r}" title="Delete row">×</button></td></tr>`;
+      + `<td><button class="mini del" data-act="clear" data-r="${r}" title="Clear all cells except the leftmost column">Clear</button></td></tr>`;
   });
   tb.innerHTML = h + '</tbody>';
   tb.style.width = tableWidth();
@@ -366,6 +368,22 @@ tb.addEventListener('dblclick', e => {
   const el = e.target.closest('[data-reset]');
   if (el) openPicker(+el.dataset.r, +el.dataset.c);
 });
+function cancelSched(r) {
+  const c = D.sched[r];
+  if (c && c.at * 1000 > Date.now()) ntfyCancel(c).catch(() => {});
+  D.sched[r] = null;
+}
+// Clear every cell except the leftmost column
+function clearRow(r) {
+  if (!confirm(`Clear row ${r + 1} (all columns except the leftmost)?`)) return;
+  D.columns.forEach((c, i) => { if (i > 0) D.rows[r][i] = dv(c.type); });
+  cancelSched(r); D.armed[r] = null; D.alarmOff[r] = false;
+  save(); render();
+}
+function delRow(r) {
+  cancelSched(r);
+  D.rows.splice(r, 1); D.armed.splice(r, 1); D.alarmOff.splice(r, 1); D.sched.splice(r, 1); save(); render();
+}
 let dragging = false;
 tb.addEventListener('click', e => {
   const th = e.target.closest('th[data-c]');
@@ -373,13 +391,8 @@ tb.addEventListener('click', e => {
   const b = e.target.closest('[data-act]');
   if (!b) return;
   const r = +b.dataset.r, c = +b.dataset.c;
-  if (b.dataset.act === 'del') {
-    if (confirm(`Delete row ${r + 1}?`)) {
-      const c = D.sched[r];
-      if (c && c.at * 1000 > Date.now()) ntfyCancel(c).catch(() => {});
-      D.rows.splice(r, 1); D.armed.splice(r, 1); D.alarmOff.splice(r, 1); D.sched.splice(r, 1); save(); render();
-    }
-  } else if (b.dataset.act === 'now') setCell(r, c, fmt(nowMin()));
+  if (b.dataset.act === 'clear') clearRow(r);
+  else if (b.dataset.act === 'now') setCell(r, c, fmt(nowMin()));
   else openPicker(r, c);
 });
 tb.addEventListener('contextmenu', e => {
@@ -482,7 +495,17 @@ $('#pkClose').onclick = () => $('#dlgPick').close();
 // ---------- Settings ----------
 const readSet = () => ({desktop: $('#sDesk').checked, ntfy: $('#sNtfy').checked, ntfy_topic: $('#sTopic').value.trim(), ntfy_server: $('#sServer').value.trim() || 'https://ntfy.sh'});
 async function askPerm() { if ('Notification' in window && Notification.permission === 'default') await Notification.requestPermission(); tick(false); }
+function fillRows() {
+  $('#sRow').innerHTML = D.rows.map((row, r) => `<option value="${r}">${r + 1}: ${esc(String(row[0] ?? '').trim() || '(empty)')}</option>`).join('');
+  $('#sDelRow').disabled = !D.rows.length;
+}
+$('#sDelRow').onclick = () => {
+  const r = +$('#sRow').value;
+  if (Number.isNaN(r) || !D.rows[r]) return;
+  if (confirm(`Delete row ${r + 1}?`)) { delRow(r); fillRows(); }
+};
 $('#openSet').onclick = () => {
+  fillRows();
   const s = D.settings;
   $('#sDesk').checked = s.desktop; $('#sNtfy').checked = s.ntfy; $('#sTopic').value = s.ntfy_topic; $('#sServer').value = s.ntfy_server;
   $('#dlgSet').showModal();
