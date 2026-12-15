@@ -65,7 +65,9 @@ dialog h2{font-size:15px;margin:0 0 14px}
   <button class="btn" id="addCol">+ Add column</button>
   <button class="btn" id="openSet">Settings</button>
   <button class="btn" id="perm" hidden>Allow desktop notifications</button>
-  <span id="ntfyStat" class="cap" style="margin-left:auto"></span>
+  <button class="btn" id="fileBtn" hidden>Reconnect file</button>
+  <span id="fileStat" class="cap" style="margin-left:auto"></span>
+  <span id="ntfyStat" class="cap" style="margin-left:12px"></span>
   <span id="clock" style="margin-left:12px"></span>
 </header>
 <main><table id="tbl"></table></main>
@@ -98,6 +100,9 @@ dialog h2{font-size:15px;margin:0 0 14px}
   <div class="acts" style="justify-content:flex-start;margin-top:6px;margin-bottom:12px"><select id="sRow" style="font:inherit;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--text);min-width:0;flex:1"></select><button class="btn" id="sDelRow">Delete row</button></div>
   <div class="cap">Data</div>
   <div class="acts" style="justify-content:flex-start;margin-top:6px"><button class="btn" id="exp">Export JSON</button><button class="btn" id="imp">Import JSON</button><input type="file" id="impFile" accept=".json" hidden></div>
+  <div class="cap" style="margin-top:12px">Sync file (e.g. in your OneDrive folder)</div>
+  <div class="cap" id="fileInfo" style="margin-top:4px"></div>
+  <div class="acts" style="justify-content:flex-start;margin-top:6px;margin-bottom:12px"><button class="btn" id="fCreate">Create file…</button><button class="btn" id="fOpen">Link existing file…</button><button class="btn" id="fUnlink">Unlink</button></div>
   <div class="acts"><button class="btn left" id="sTest">Send test</button><button class="btn" id="sCancel">Cancel</button><button class="btn primary" id="sOk">Save</button></div>
 </dialog>
 
@@ -122,6 +127,7 @@ const tableWidth = () => D.columns.reduce((a, c) => a + c.px, 60) + 'px';
 
 // ---------- Storage ----------
 function fix(d) {
+  d.updatedAt = d.updatedAt || 0; // last data edit (ms); used to compare with the sync file
   d.settings = Object.assign({}, DEF.settings, d.settings || {});
   const OLD = {'状態':'status', '解除される時間':'availrable at', 'やっていたこと':'contents', '時刻':'timestamp'};
   d.columns.forEach((c, i) => {
@@ -140,11 +146,16 @@ function load() {
   return fix(structuredClone(DEF));
 }
 let D = load(), saveT;
-function writeNow() {
-  clearTimeout(saveT); saveT = null;
+function writeLocal() {
   try { localStorage.setItem(KEY, JSON.stringify(D)); } catch (e) { toast('Failed to save'); }
 }
+function writeNow() {
+  clearTimeout(saveT); saveT = null;
+  writeLocal();
+  fileWrite(); // mirror to the sync file (no-op when no file is linked)
+}
 function save() {
+  if (dataKey(D) !== persistedKey()) D.updatedAt = Date.now(); // bump only when table data really changed
   clearTimeout(saveT);
   saveT = setTimeout(writeNow, 300);
   syncSoon();
@@ -530,11 +541,128 @@ $('#impFile').onchange = async e => {
   } catch (err) { toast('Import failed: ' + err.message); }
 };
 
+// ---------- Sync file (File System Access API) ----------
+// localStorage stays the primary store. When a file is linked, every save is mirrored to it.
+// The file holds columns, rows and alarmOff only. Settings, ntfy schedules and armed state stay per browser.
+const SYNC_KEY = 'ai-usage-filesync';  // updatedAt value that this browser last had in common with the file
+const FS_OK = 'showOpenFilePicker' in window && 'showSaveFilePicker' in window && 'indexedDB' in window;
+const FILE_TYPES = [{description: 'JSON', accept: {'application/json': ['.json']}}];
+let fh = null, fileReady = false, fileBusy = false, fileWriting = false, fileDirty = false, fileLast = '', fileMtime = 0, fileMsg = '';
+const lastSynced = () => +localStorage.getItem(SYNC_KEY) || 0;
+const setSynced = v => { try { localStorage.setItem(SYNC_KEY, String(v)); } catch (e) {} };
+function dataKey(d) { return JSON.stringify([d.columns.map(c => [c.name, c.type, c.px]), d.rows, d.alarmOff]); }
+function persistedKey() { try { return dataKey(fix(JSON.parse(localStorage.getItem(KEY)))); } catch (e) { return ''; } }
+const pristine = () => dataKey(D) === dataKey(fix(structuredClone(DEF)));
+const filePayload = () => JSON.stringify({version: D.version || 3, updatedAt: D.updatedAt || 0, columns: D.columns, rows: D.rows, alarmOff: D.alarmOff}, null, 2);
+
+function idb() { return new Promise((res, rej) => { const q = indexedDB.open('ai-usage-fs', 1); q.onupgradeneeded = () => q.result.createObjectStore('h'); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); }
+async function idbGet(k) { const db = await idb(); return new Promise((res, rej) => { const r = db.transaction('h').objectStore('h').get(k); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+async function idbSet(k, v) {
+  const db = await idb();
+  return new Promise((res, rej) => { const t = db.transaction('h', 'readwrite'); v == null ? t.objectStore('h').delete(k) : t.objectStore('h').put(v, k); t.oncomplete = res; t.onerror = () => rej(t.error); });
+}
+
+function setFileStat() {
+  $('#fileStat').textContent = !fh ? '' : fileMsg ? 'file: ' + fileMsg : fileReady ? 'file: ' + fh.name : 'file: not connected';
+  $('#fileBtn').hidden = !(fh && !fileReady);
+  $('#fileInfo').textContent = !FS_OK ? 'Not supported in this browser (use Edge or Chrome on a PC).'
+    : !fh ? 'Not linked.' : `Linked: ${fh.name} (${fileMsg || (fileReady ? 'connected' : 'not connected')})`;
+  $('#fCreate').disabled = $('#fOpen').disabled = !FS_OK;
+  $('#fUnlink').disabled = !fh;
+}
+function applyFile(fd) {
+  D = fix(Object.assign(fd, {settings: D.settings, sched: D.sched, armed: D.armed}));
+  writeLocal(); setSynced(D.updatedAt); fileLast = filePayload();
+  render(); toast('Loaded from the sync file');
+}
+async function fileWrite(force) {
+  if (!fh || !fileReady) return;
+  if (!D.updatedAt) { D.updatedAt = Date.now(); writeLocal(); }
+  const s = filePayload(), u = D.updatedAt;
+  if (!force && s === fileLast) return;
+  if (fileWriting) { fileDirty = true; return; }
+  fileWriting = true;
+  try {
+    const w = await fh.createWritable(); await w.write(s); await w.close();
+    fileLast = s; setSynced(u); fileMtime = (await fh.getFile()).lastModified; fileMsg = '';
+  } catch (e) {
+    fileMsg = 'write failed'; if (e.name === 'NotAllowedError') fileReady = false;
+    toast('Failed to write the sync file');
+  } finally { fileWriting = false; setFileStat(); if (fileDirty) { fileDirty = false; fileWrite(); } }
+}
+// Compare the file with this browser's data and copy the newer one over the older one
+async function fileSync() {
+  if (!fh || fileBusy) return;
+  fileBusy = true; fileMsg = '';
+  try {
+    if (saveT) { clearTimeout(saveT); saveT = null; writeLocal(); } // pending edits first
+    const f = await fh.getFile(), txt = await f.text();
+    fileMtime = f.lastModified;
+    let d = null;
+    if (txt.trim()) {
+      try { d = JSON.parse(txt); } catch (e) {}
+      if (!d || !d.columns || !d.rows) { fileReady = false; fileMsg = 'invalid file (not overwritten)'; return; }
+    }
+    if (!d) { fileReady = true; await fileWrite(true); return; } // empty file: write this browser's data
+    const fd = fix(structuredClone(d)), fu = fd.updatedAt, lu = D.updatedAt, sy = lastSynced();
+    fileReady = true;
+    if (dataKey(fd) === dataKey(D)) { // same content
+      if (!Math.max(fu, lu)) { await fileWrite(true); return; }
+      D.updatedAt = Math.max(fu, lu); writeLocal(); setSynced(D.updatedAt); fileLast = filePayload(); return;
+    }
+    const localChanged = pristine() ? false : (sy === 0 || lu > sy);
+    const fileChanged = sy === 0 || fu > sy;
+    let useFile;
+    if (localChanged && fileChanged) useFile = confirm('The sync file and this browser both have changes.\n\nOK: use the file (this browser\'s data is replaced)\nCancel: use this browser (the file is overwritten)');
+    else if (fileChanged) useFile = true;
+    else if (localChanged) useFile = false;
+    else useFile = fu > lu;
+    if (useFile) applyFile(fd); else await fileWrite(true);
+  } catch (e) {
+    fileReady = false; fileMsg = e.name === 'NotFoundError' ? 'file not found' : 'read failed';
+  } finally { fileBusy = false; setFileStat(); }
+}
+async function fileEnsure(ask) {
+  if (!fh) return;
+  try {
+    const o = {mode: 'readwrite'};
+    let p = await fh.queryPermission(o);
+    if (p !== 'granted' && ask) p = await fh.requestPermission(o);
+    if (p === 'granted') await fileSync(); else { fileReady = false; setFileStat(); }
+  } catch (e) { fileReady = false; fileMsg = 'error'; setFileStat(); }
+}
+async function filePoll() { // pick up changes made by another PC (via OneDrive)
+  if (!fh || !fileReady || fileBusy || fileWriting || document.hidden) return;
+  try { const f = await fh.getFile(); if (f.lastModified !== fileMtime) await fileSync(); }
+  catch (e) { fileReady = false; fileMsg = e.name === 'NotFoundError' ? 'file not found' : 'read failed'; setFileStat(); }
+}
+async function fileLink(h) {
+  fh = h; fileReady = false; fileMsg = ''; setSynced(0);
+  await idbSet('file', h);
+  await fileEnsure(true);
+}
+$('#fileBtn').onclick = () => fileEnsure(true);
+$('#fCreate').onclick = async () => {
+  try { await fileLink(await showSaveFilePicker({suggestedName: 'ai_table.json', types: FILE_TYPES})); }
+  catch (e) { if (e.name !== 'AbortError') toast('Failed: ' + e.message); }
+};
+$('#fOpen').onclick = async () => {
+  try { const [h] = await showOpenFilePicker({types: FILE_TYPES, mode: 'readwrite'}); await fileLink(h); }
+  catch (e) { if (e.name !== 'AbortError') toast('Failed: ' + e.message); }
+};
+$('#fUnlink').onclick = async () => {
+  fh = null; fileReady = false; fileMsg = ''; setSynced(0);
+  try { await idbSet('file', null); } catch (e) {}
+  setFileStat(); toast('Unlinked (the file itself is kept)');
+};
+setFileStat();
+if (FS_OK) idbGet('file').then(h => { if (h) { fh = h; setFileStat(); fileEnsure(false); } }).catch(() => {});
+
 render();
 tick();
-setInterval(() => { tick(); syncNtfy(); }, 10000);
+setInterval(() => { tick(); syncNtfy(); filePoll(); }, 10000);
 syncNtfy();
-document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { tick(); filePoll(); } });
 </script>
 </body>
 </html>
